@@ -1,0 +1,47 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "prrscan"
+version = "0.1.0"
+description = "Evidence-driven plant cell-surface receptor (PRR / RLK / RLP) identification and classification from proteome FASTA files."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-only"
+dependencies = [
+    "pyhmmer>=0.10",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+tmbed = [
+    "tmbed @ git+https://github.com/BernhoferM/TMbed.git",
+    "torch",
+    "transformers>=4.36,<5",
+    "sentencepiece",
+    "protobuf",
+]
+dev = [
+    "pytest>=8.0",
+]
+phylo = [
+    "biopython>=1.80",
+    "matplotlib>=3.8",
+    "toytree>=3.0",
+    "reportlab>=4.0",
+    "pypdfium2>=4.0",
+]
+
+[project.scripts]
+prrscan = "prrscan.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/prrscan"]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

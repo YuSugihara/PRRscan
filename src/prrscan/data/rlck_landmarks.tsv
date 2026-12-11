@@ -1,0 +1,24 @@
+key	ref_id	species	ref_class	ref_ecto	ref_subfamily	pred_kinase_type	dataset_scope	accession	kinase_len
+RefRLCK__AtBIK1	AtBIK1	Arabidopsis thaliana	RLCK	None	RLCK-VIIa-2	RD	RLCK_Reference	O48814	283
+RefRLCK__AtPBL1	AtPBL1	Arabidopsis thaliana	RLCK	None	RLCK-VIIa-2	RD	RLCK_Reference	Q8H186	284
+RefRLCK__AtPBL19	AtPBL19	Arabidopsis thaliana	RLCK	None	RLCK-VIIa-2	RD	RLCK_Reference	Q9LTC0	280
+RefRLCK__AtRIPK	AtRIPK	Arabidopsis thaliana	RLCK	None	RLCK-VIIa-2	RD	RLCK_Reference	Q9ZUF4	278
+RefRLCK__AtPCRK1	AtPCRK1	Arabidopsis thaliana	RLCK	None	RLCK-VIIa-2	RD	RLCK_Reference	Q9SF86	282
+RefRLCK__AtCST	AtCST	Arabidopsis thaliana	RLCK	None	RLCK-VIIa-2	RD	RLCK_Reference	P27450	280
+RefRLCK__AtPBS1	AtPBS1	Arabidopsis thaliana	RLCK	None	RLCK-VIIa-1	RD	RLCK_Reference	Q9FE20	278
+RefRLCK__AtPBL27	AtPBL27	Arabidopsis thaliana	RLCK	None	RLCK-VIIa-1	RD	RLCK_Reference	Q1PDV6	274
+RefRLCK__AtCDG1	AtCDG1	Arabidopsis thaliana	RLCK	None	RLCK-VIIa-1	RD	RLCK_Reference	Q9LSE1	280
+RefRLCK__AtBSK1	AtBSK1	Arabidopsis thaliana	RLCK	None	RLCK-XII-1	Pseudokinase	RLCK_Reference	Q944A7	249
+RefRLCK__AtBSK3	AtBSK3	Arabidopsis thaliana	RLCK	None	RLCK-XII-1	Pseudokinase	RLCK_Reference	Q8W4L3	249
+RefRLCK__AtBSK5	AtBSK5	Arabidopsis thaliana	RLCK	None	RLCK-XII-1	Pseudokinase	RLCK_Reference	Q9FIL1	245
+RefRLCK__AtZRK1	AtZRK1	Arabidopsis thaliana	RLCK	None	RLCK-XII-2	Pseudokinase	RLCK_Reference	Q9SVY5	269
+RefRLCK__AtCARK1	AtCARK1	Arabidopsis thaliana	RLCK	None	RLCK-VIII	RD	RLCK_Reference	Q9LUT0	276
+RefRLCK__AtRBK1	AtRBK1	Arabidopsis thaliana	RLCK	None	RLCK-VI	RD	RLCK_Reference	Q8H1D6	269
+RefRLCK__AtCRCK1	AtCRCK1	Arabidopsis thaliana	RLCK	None	RLCK-IV	RD	RLCK_Reference	Q9FIL7	277
+RefRLCK__AtPUB32	AtPUB32	Arabidopsis thaliana	RLCK	None	RLCK-IXb	Pseudokinase	RLCK_Reference	Q94A51	250
+RefRLCK__At1g01540	At1g01540	Arabidopsis thaliana	RLCK	None	RLCK-V	RD	RLCK_Reference	Q3EDL4	272
+RefRLCK__At2g45590	At2g45590	Arabidopsis thaliana	RLCK	None	RLCK-XI	non-RD	RLCK_Reference	O64639	168
+RefRLCK__At3g26700	At3g26700	Arabidopsis thaliana	RLCK	None	RLCK-IXa	Pseudokinase	RLCK_Reference	F4JDN8	270
+RefRLCK__At1g80640	At1g80640	Arabidopsis thaliana	RLCK	None	RLCK-X	RD	RLCK_Reference	Q0V7T5	264
+RefRLCK__At3g15890	At3g15890	Arabidopsis thaliana	RLCK	None	RLCK-XV	non-RD	RLCK_Reference	Q9LSC2	273
+RefRLCK__AtPBL28	AtPBL28	Arabidopsis thaliana	RLCK	None	RLCK-VIIb	RD	RLCK_Reference	Q84M95	278

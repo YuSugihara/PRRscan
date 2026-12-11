@@ -1,0 +1,254 @@
+"""TMbed membrane topology backend (OSS Apache-2.0, CPU/MPS/CUDA)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from prrscan.io import write_fasta
+from prrscan.models import TopologyResult
+from prrscan.topology.base import TopologyBackend, register_backend
+from prrscan.topology.external import parse_3line_file, parse_3line_topology
+
+
+def _mps_available() -> bool:
+    """Return True when PyTorch Apple MPS backend is available."""
+    try:
+        import torch
+
+        return bool(hasattr(torch.backends, "mps") and torch.backends.mps.is_available())
+    except Exception:
+        return False
+
+
+class TMbedBackend(TopologyBackend):
+    """Runs TMbed via native Apple MPS (when enabled/available) or `python -m tmbed`."""
+
+    name = "tmbed"
+
+    def __init__(
+        self,
+        use_gpu: bool = False,
+        batch_size: int = 4096,
+        num_threads: int | None = None,
+        out_format: int = 4,
+        model_dir: Path | str | None = None,
+        empty_cache_every: int = 16,
+    ) -> None:
+        self.use_gpu = use_gpu
+        self.batch_size = batch_size
+        self.num_threads = num_threads
+        self.out_format = out_format
+        self.model_dir = Path(model_dir) if model_dir is not None else None
+        self.empty_cache_every = empty_cache_every
+        self._mps_initialized = False
+        self._tok = None
+        self._enc = None
+        self._cnn_models: list = []
+        self._decoder = None
+
+    def _init_mps_if_needed(self) -> None:
+        if self._mps_initialized:
+            return
+        import tmbed
+        import torch
+        from tmbed.model import Predictor
+        from tmbed.viterbi import Decoder
+        from transformers import T5EncoderModel, T5Tokenizer
+
+        device = torch.device("mps")
+        default_local_dir = Path("models/tmbed_t5")
+        if self.model_dir is not None:
+            encoder_source: Path | str = self.model_dir
+        elif default_local_dir.is_dir():
+            encoder_source = default_local_dir
+        else:
+            encoder_source = "Rostlab/prot_t5_xl_half_uniref50-enc"
+        self._tok = T5Tokenizer.from_pretrained(encoder_source, do_lower_case=False)
+        self._enc = (
+            T5EncoderModel.from_pretrained(encoder_source, dtype=torch.float16)
+            .eval()
+            .requires_grad_(False)
+            .to(device)
+        )
+        cnn_dir = Path(tmbed.__file__).parent / "models" / "cnn"
+        self._cnn_models = []
+        for model_file in sorted(cnn_dir.glob("*.pt")):
+            predictor = Predictor()
+            predictor.load_state_dict(torch.load(model_file, map_location="cpu")["model"])
+            self._cnn_models.append(predictor.eval().requires_grad_(False).to(device))
+        self._decoder = Decoder()
+        self._mps_initialized = True
+
+    def _is_mps_oom(self, exc: BaseException) -> bool:
+        import torch
+
+        oom_cls = getattr(torch, "OutOfMemoryError", ())
+        if isinstance(exc, oom_cls):
+            return True
+        msg = str(exc).lower()
+        return any(
+            pat in msg
+            for pat in ("out of memory", "insufficient memory", "command buffer execution failed")
+        )
+
+    def _run_mps_batch(
+        self,
+        batch: list,
+        device,
+        aa_map: dict[int, str],
+        pred_map: dict[int, str],
+    ) -> dict[str, TopologyResult]:
+        import torch
+        from tmbed.utils import make_mask
+
+        assert self._tok is not None and self._enc is not None and self._decoder is not None
+        seq_strs = [" ".join(list(p.sequence.upper().translate(aa_map))) for p in batch]
+        tokens = self._tok.batch_encode_plus(
+            seq_strs, padding="longest", add_special_tokens=True
+        )
+        input_ids = torch.tensor(tokens["input_ids"], device=device)
+        attention_mask = torch.tensor(tokens["attention_mask"], device=device)
+        emb = self._enc(
+            input_ids=input_ids, attention_mask=attention_mask
+        ).last_hidden_state.float()
+        lengths = [p.length for p in batch]
+        mask = make_mask(emb, lengths)
+        bsz, seqlen, _ = emb.shape
+        probs = torch.zeros((bsz, 5, seqlen), device=device)
+        for model in self._cnn_models:
+            probs = probs + torch.softmax(model(emb, mask), dim=1)
+        probs_cpu = (probs / len(self._cnn_models)).cpu()
+        preds = self._decoder(probs_cpu, mask.cpu()).byte()
+        batch_results: dict[str, TopologyResult] = {}
+        for idx, protein in enumerate(batch):
+            topo_str = "".join(pred_map[int(x)] for x in preds[idx, : protein.length])
+            batch_results[protein.header] = parse_3line_topology(
+                protein.header, topo_str, backend="tmbed_mps"
+            )
+        del input_ids, attention_mask, emb, mask, probs
+        return batch_results
+
+    def _predict_mps(self, sequences: dict[str, str]) -> dict[str, TopologyResult]:
+        import torch
+        from tmbed.utils import Protein, make_batches
+
+        self._init_mps_if_needed()
+        assert self._tok is not None and self._enc is not None and self._decoder is not None
+
+        device = torch.device("mps")
+        aa_map = str.maketrans("BJOUZ", "XXXXX")
+        pred_map = {0: "B", 1: "b", 2: "H", 3: "h", 4: "S", 5: "i", 6: "o"}
+
+        proteins = [Protein(sid, seq) for sid, seq in sequences.items()]
+        proteins.sort(key=lambda p: p.length)
+        batches = make_batches(proteins, self.batch_size)
+
+        results: dict[str, TopologyResult] = {}
+        with torch.inference_mode():
+            for batch_idx, (a, b) in enumerate(batches, start=1):
+                batch = proteins[a:b]
+                max_len = max((p.length for p in batch), default=0)
+                try:
+                    results.update(self._run_mps_batch(batch, device, aa_map, pred_map))
+                except RuntimeError as exc:
+                    if not self._is_mps_oom(exc):
+                        raise
+                    torch.mps.synchronize()
+                    torch.mps.empty_cache()
+                    if len(batch) > 1:
+                        for protein in batch:
+                            try:
+                                results.update(
+                                    self._run_mps_batch([protein], device, aa_map, pred_map)
+                                )
+                                torch.mps.synchronize()
+                                torch.mps.empty_cache()
+                            except RuntimeError as sub_exc:
+                                if not self._is_mps_oom(sub_exc):
+                                    raise
+                                torch.mps.synchronize()
+                                torch.mps.empty_cache()
+                                results.update(
+                                    self._predict_cli(
+                                        {protein.header: protein.sequence}, force_cpu=True
+                                    )
+                                )
+                    else:
+                        results.update(
+                            self._predict_cli(
+                                {batch[0].header: batch[0].sequence}, force_cpu=True
+                            )
+                        )
+                    continue
+
+                if max_len >= 1500 or (
+                    self.empty_cache_every > 0 and batch_idx % self.empty_cache_every == 0
+                ):
+                    torch.mps.synchronize()
+                    torch.mps.empty_cache()
+
+            torch.mps.synchronize()
+            torch.mps.empty_cache()
+
+        return {
+            seq_id: results.get(seq_id, TopologyResult(seq_id=seq_id, backend="tmbed:missing"))
+            for seq_id in sequences
+        }
+
+    def _predict_cli(
+        self, sequences: dict[str, str], force_cpu: bool = False
+    ) -> dict[str, TopologyResult]:
+        if not sequences:
+            return {}
+        with tempfile.TemporaryDirectory(prefix="prrscan_tmbed_") as tmpdir:
+            tmp_path = Path(tmpdir)
+            fasta_path = tmp_path / "input.fasta"
+            out_path = tmp_path / "output.3line"
+            write_fasta(sequences, fasta_path)
+
+            cmd = [
+                sys.executable,
+                "-m",
+                "tmbed",
+                "predict",
+                "-f",
+                str(fasta_path),
+                "-p",
+                str(out_path),
+                "--out-format",
+                str(self.out_format),
+                "--batch-size",
+                str(self.batch_size),
+            ]
+            if force_cpu or not self.use_gpu:
+                cmd.append("--no-use-gpu")
+            if self.num_threads is not None:
+                cmd.extend(["--threads", str(self.num_threads)])
+            if self.model_dir is not None:
+                cmd.extend(["--model-dir", str(self.model_dir)])
+
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"TMbed prediction failed (exit {proc.returncode}): {proc.stderr.strip()}"
+                )
+
+            parsed = parse_3line_file(out_path, backend="tmbed")
+
+        return {
+            seq_id: parsed.get(seq_id, TopologyResult(seq_id=seq_id, backend="tmbed:missing"))
+            for seq_id in sequences
+        }
+
+    def predict(self, sequences: dict[str, str]) -> dict[str, TopologyResult]:
+        if not sequences:
+            return {}
+        if self.use_gpu and _mps_available():
+            return self._predict_mps(sequences)
+        return self._predict_cli(sequences, force_cpu=False)
+
+
+register_backend("tmbed", TMbedBackend)

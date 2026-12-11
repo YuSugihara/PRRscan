@@ -1,0 +1,21 @@
+# Python environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# OS / macOS AppleDouble files
+.DS_Store
+._*
+
+# Large runtime caches, downloaded models & external HMM databases
+models/
+benchmark_outputs/
+github_export/
+data/hmms/itak/

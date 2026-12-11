@@ -1,0 +1,151 @@
+# Declarative Layer 3 classification rules for PRRscan.
+# Evaluated top-to-bottom; first matching rule assigns receptor_class.
+
+rules:
+  - name: rlk_canonical
+    description: "Canonical RLK: extracellular ectodomain + TM + intracellular kinase domain"
+    when:
+      has_kinase: true
+      is_non_rlk_itak_kinase: false
+      has_tm: true
+      has_ectodomain: true
+      topology_consistent: true
+    receptor_class: "RLK"
+
+  - name: rlk_topology_warning
+    description: "RLK with ectodomain, TM, and kinase but atypical/unoriented topology"
+    when:
+      has_kinase: true
+      is_non_rlk_itak_kinase: false
+      has_tm: true
+      has_ectodomain: true
+      topology_consistent: false
+    receptor_class: "RLK"
+    add_flags:
+      - "topology_warning"
+
+  - name: rlck_membrane_anchored
+    description: "Membrane-anchored RLCK: phylogenetic RLCK-* subfamily with TM anchor but no extracellular receptor ectodomain"
+    when:
+      has_kinase: true
+      has_tm: true
+      has_ectodomain: false
+      is_rlck_subfamily: true
+    receptor_class: "RLCK"
+    add_flags:
+      - "membrane_anchored_rlck"
+
+  - name: rlk_unrecognized_ectodomain
+    description: "TM + intracellular kinase without known Pfam ectodomain (e.g. novel/divergent ectodomain)"
+    when:
+      has_kinase: true
+      is_non_rlk_itak_kinase: false
+      has_tm: true
+      has_ectodomain: false
+      is_rlck_subfamily: false
+      topology_consistent: true
+    receptor_class: "RLK"
+    add_flags:
+      - "ectodomain_unclassified"
+
+  - name: rlk_tm_and_kinase_warning
+    description: "TM + kinase without known Pfam ectodomain and topology warning"
+    when:
+      has_kinase: true
+      is_non_rlk_itak_kinase: false
+      has_tm: true
+      has_ectodomain: false
+      is_rlck_subfamily: false
+    receptor_class: "RLK"
+    add_flags:
+      - "ectodomain_unclassified"
+      - "topology_warning"
+
+  - name: rlk_missed_tm_with_sp_and_ecto
+    description: "Likely RLK where TM predictor missed TM helix (SP + ectodomain + RLK-Pelle kinase)"
+    when:
+      has_kinase: true
+      is_non_rlk_itak_kinase: false
+      has_tm: false
+      has_ectodomain: true
+      has_sp: true
+    receptor_class: "RLK"
+    add_flags:
+      - "tm_not_detected"
+
+  - name: rlk_missed_tm_ecto_and_itak
+    description: "Likely RLK where TM/SP were not detected but both ectodomain and RLK-Pelle kinase are present"
+    when:
+      has_kinase: true
+      has_tm: false
+      has_ectodomain: true
+      itak_rlk_pelle: true
+    receptor_class: "RLK"
+    add_flags:
+      - "tm_not_detected"
+
+  - name: rlck_cytoplasmic
+    description: "Receptor-Like Cytoplasmic Kinase: phylogenetic RLCK-* kinase without TM or ectodomain"
+    when:
+      has_kinase: true
+      has_tm: false
+      has_ectodomain: false
+      itak_rlk_pelle: true
+      is_rlck_subfamily: true
+    receptor_class: "RLCK"
+
+  - name: soluble_or_truncated_rlk
+    description: "Non-RLCK RLK-Pelle kinase lacking TM and ectodomain (truncated RLK annotation or secondarily soluble RLK)"
+    when:
+      has_kinase: true
+      has_tm: false
+      has_ectodomain: false
+      itak_rlk_pelle: true
+      is_rlck_subfamily: false
+    receptor_class: "Soluble_or_Truncated_RLK"
+    add_flags:
+      - "non_rlck_subfamily_no_tm_no_ecto"
+
+  - name: rlp_canonical
+    description: "Canonical Receptor-Like Protein: canonical PRR ectodomain + single-pass C-terminal TM + short cytoplasmic tail, no kinase/exclusion"
+    when:
+      has_kinase: false
+      has_kinase_fragment: false
+      itak_rlk_pelle: false
+      has_exclusion_domain: false
+      has_rlp_ectodomain: true
+      has_tm: true
+      rlp_topology_valid: true
+    receptor_class: "RLP"
+
+  - name: gpi_prr_canonical
+    description: "GPI-anchored PRR: SP + canonical PRR ectodomain + C-terminal GPI anchor, no TM/kinase/exclusion"
+    when:
+      has_kinase: false
+      has_kinase_fragment: false
+      itak_rlk_pelle: false
+      has_exclusion_domain: false
+      has_rlp_ectodomain: true
+      has_tm: false
+      has_gpi: true
+    receptor_class: "GPI-PRR"
+
+  - name: secreted_ectodomain
+    description: "SP + canonical PRR ectodomain without TM, GPI anchor, or kinase (secreted PRR/PGIP/decoy candidate)"
+    when:
+      has_kinase: false
+      has_kinase_fragment: false
+      itak_rlk_pelle: false
+      has_exclusion_domain: false
+      has_rlp_ectodomain: true
+      has_tm: false
+      has_gpi: false
+      has_sp: true
+    receptor_class: "Secreted_Ectodomain"
+    add_flags:
+      - "no_tm_no_gpi_secreted_candidate"
+
+  - name: other_default
+    description: "Fallback for sequences not matching PRR/RLK/RLCK/RLP/GPI-PRR criteria"
+    when: {}
+    receptor_class: "Other"
