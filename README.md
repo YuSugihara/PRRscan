@@ -1,4 +1,4 @@
-# PRRscan (`prrscan`)
+# PRRscan
 
 Evidence-driven extraction, classification, and phylogenetic visualization of plant cell-surface receptors (**PRR / RLK / RLCK / RLP / GPI-PRR**) from proteome FASTA files.
 
