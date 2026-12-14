@@ -89,6 +89,7 @@ def test_tmbed_falls_back_to_subprocess_when_gpu_disabled_or_mps_unavailable(
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     monkeypatch.setattr(tmbed_mod, "_mps_available", lambda: False)
+    monkeypatch.setattr(tmbed_mod, "_cuda_available", lambda: False)
 
     b_cpu = TMbedBackend(use_gpu=False)
     r_cpu = b_cpu.predict({"s1": "MALLL"})
@@ -144,6 +145,56 @@ def test_tmbed_mps_oom_splits_batch_and_falls_back_to_cpu(
     res = backend.predict({"ok": "M" * 5, "giant": "A" * 5})
     assert set(res.keys()) == {"ok", "giant"}
     assert res["ok"].backend == "tmbed_mps"
+    assert res["giant"].backend == "tmbed"
+    assert cpu_calls == [["giant"]]
+    assert len(empty_calls) >= 2
+    assert len(sync_calls) >= 2
+
+
+def test_tmbed_cuda_in_process_and_oom_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    empty_calls: list[str] = []
+    sync_calls: list[str] = []
+    cpu_calls: list[list[str]] = []
+
+    fake_cuda = SimpleNamespace(
+        is_available=lambda: True,
+        synchronize=lambda: sync_calls.append("sync"),
+        empty_cache=lambda: empty_calls.append("empty"),
+    )
+    monkeypatch.setattr(tmbed_mod, "_mps_available", lambda: False)
+    monkeypatch.setattr(tmbed_mod, "_cuda_available", lambda: True)
+    monkeypatch.setattr(torch, "cuda", fake_cuda, raising=False)
+    orig_device = torch.device
+    monkeypatch.setattr(torch, "device", lambda name: orig_device("cpu") if name == "cuda" else orig_device(name))
+
+    backend = TMbedBackend(use_gpu=True, batch_size=4096, empty_cache_every=16)
+    backend._mps_initialized = True
+    backend._gpu_device_type = "cuda"
+    backend._tok = object()
+    backend._enc = object()
+    backend._decoder = object()
+
+    def fake_run_batch(batch, device, aa_map, pred_map, backend_label="tmbed_mps"):
+        if len(batch) > 1 or batch[0].header == "giant":
+            raise RuntimeError("CUDA out of memory. Tried to allocate 2.00 GiB")
+        return {
+            p.header: tmbed_mod.parse_3line_topology(p.header, "SSS..", backend=backend_label)
+            for p in batch
+        }
+
+    def fake_cli(sequences, force_cpu: bool = False):
+        assert force_cpu is True
+        cpu_calls.append(sorted(sequences.keys()))
+        return {sid: tmbed_mod.parse_3line_topology(sid, "SSS..", backend="tmbed") for sid in sequences}
+
+    monkeypatch.setattr(backend, "_run_mps_batch", fake_run_batch)
+    monkeypatch.setattr(backend, "_predict_cli", fake_cli)
+
+    res = backend.predict({"ok": "M" * 5, "giant": "A" * 5})
+    assert set(res.keys()) == {"ok", "giant"}
+    assert res["ok"].backend == "tmbed_cuda"
     assert res["giant"].backend == "tmbed"
     assert cpu_calls == [["giant"]]
     assert len(empty_calls) >= 2

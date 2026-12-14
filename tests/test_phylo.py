@@ -706,3 +706,17 @@ def test_patristic_confidence_consistency_and_expanded_rlck_landmarks(tmp_path: 
     )
     meta_rows = {r["orig_id"]: r for r in csv.DictReader(meta.open(encoding="utf-8"), delimiter="\t")}
     assert meta_rows["Trunc1"]["receptor_class"] == "Soluble_or_Truncated_RLK"
+
+
+def test_load_and_root_toytree_high_precision_fasttree_branches(tmp_path: Path) -> None:
+    from prrscan.phylo.plot import _load_and_root_toytree
+
+    nwk = (
+        "(((TipA:0.123456,TipB:0.234567)0.95:0.345678,TipC:0.456789)0.90:0.567891,"
+        "(TipD:0.678912,(TipE:0.789123,TipF:0.891234)0.85:0.912345)0.99:0.112233);\n"
+    )
+    tree_path = tmp_path / "fasttree_like.nwk"
+    tree_path.write_text(nwk, encoding="utf-8")
+
+    tt = _load_and_root_toytree(tree_path)
+    assert set(tt.get_tip_labels()) == {"TipA", "TipB", "TipC", "TipD", "TipE", "TipF"}

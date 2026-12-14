@@ -1,5 +1,7 @@
 # PRRscan
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/YuSugihara/PRRscan/blob/main/notebooks/PRRscan_Colab.ipynb)
+
 Evidence-driven extraction, classification, and phylogenetic visualization of plant cell-surface receptors (**PRR / RLK / RLCK / RLP / GPI-PRR**) from proteome FASTA files.
 
 ![PRRscan Workflow](docs/prrscan_workflow_v0.2.png)
@@ -18,6 +20,14 @@ PRRscan separates sequence evidence extraction from rule-based receptor classifi
   - YAML-driven rules (`src/prrscan/data/rules.yaml`) assign `RLK`, `RLCK`, `Soluble_or_Truncated_RLK`, `RLP`, `GPI-PRR`, `Secreted_Ectodomain`, or `Other`.
 - **Phylogenetics (`prrscan phylo`)**:
   - Builds kinase-domain alignments (`FAMSA`) and approximate-ML trees (`VeryFastTree` / `FastTree`), computes patristic distances to reference PRRs/RLCKs (`patristic_homologs.tsv`), exports 5-6 iTOL annotation tracks, plots pre-filter kinase length distributions, and renders publication-ready rectangular phylogenies via `toytree` (`SVG`, `PDF`, `PNG`).
+
+## Google Colab
+
+No local GPU? Run `prrscan scan` and `prrscan phylo` directly in your browser on a free **Colab T4 GPU** using [`notebooks/PRRscan_Colab.ipynb`](notebooks/PRRscan_Colab.ipynb):
+
+- Upload a proteome FASTA (`.fa`, `.faa`, `.fasta`, or `.gz`) directly from your computer (run name is auto-derived from the filename).
+- Runs full `prrscan scan` (TMbed on T4 GPU) and kinase phylogeny construction (`prrscan phylo`) out of the box.
+- Renders summary tables and phylogenetic plots inline, and exports all outputs as a single `.zip` archive.
 
 ## Installation
 

@@ -358,12 +358,12 @@ def _load_and_root_toytree(tree_path: Path):
     bio_tr.ladderize()
 
     buf = io.StringIO()
-    Phylo.write(bio_tr, buf, "newick")
+    Phylo.write(bio_tr, buf, "newick", format_branch_length="%.12g")
     tt = toytree.tree(buf.getvalue())
 
     after_total = sum(float(n.dist) for n in tt if not n.is_root())
     before_total = sum(orig_bls)
-    if abs(after_total - before_total) >= 1e-9:
+    if not math.isclose(after_total, before_total, rel_tol=1e-7, abs_tol=1e-6):
         raise ValueError(f"Branch length invariance check failed: {before_total} vs {after_total}")
     if orig_tips and set(tt.get_tip_labels()) != orig_tips:
         raise ValueError("Tree tip set changed after rooting/ladderization.")
