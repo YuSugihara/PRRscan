@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from prrscan.io import write_fasta
@@ -45,6 +47,13 @@ def _sync_and_empty_cache(device_type: str) -> None:
         torch.mps.empty_cache()
 
 
+def _configure_tf_quiet_env() -> None:
+    """Prevent transformers from probing CPU-only TensorFlow (avoids noisy CUDA stub logs)."""
+    os.environ.setdefault("USE_TF", "0")
+    os.environ.setdefault("TRANSFORMERS_NO_TF", "1")
+    os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+
+
 class TMbedBackend(TopologyBackend):
     """Runs TMbed via native Apple MPS / CUDA (when enabled/available) or `python -m tmbed`."""
 
@@ -58,6 +67,7 @@ class TMbedBackend(TopologyBackend):
         out_format: int = 4,
         model_dir: Path | str | None = None,
         empty_cache_every: int = 16,
+        progress: bool = False,
     ) -> None:
         self.use_gpu = use_gpu
         self.batch_size = batch_size
@@ -65,6 +75,7 @@ class TMbedBackend(TopologyBackend):
         self.out_format = out_format
         self.model_dir = Path(model_dir) if model_dir is not None else None
         self.empty_cache_every = empty_cache_every
+        self.progress = progress
         self._mps_initialized = False
         self._gpu_device_type: str | None = None
         self._tok = None
@@ -75,6 +86,7 @@ class TMbedBackend(TopologyBackend):
     def _init_gpu_if_needed(self, device_type: str) -> None:
         if self._mps_initialized and self._gpu_device_type in (None, device_type):
             return
+        _configure_tf_quiet_env()
         import tmbed
         import torch
         from tmbed.model import Predictor
@@ -96,11 +108,22 @@ class TMbedBackend(TopologyBackend):
         else:
             encoder_source = hf_model_id
 
-        tok = T5Tokenizer.from_pretrained(encoder_source, do_lower_case=False)
+        t_init = time.perf_counter()
+        if self.progress:
+            print(
+                f"  Loading ProtT5 encoder ({encoder_source}) on {device_type.upper()}...",
+                flush=True,
+            )
+
         try:
-            enc = T5EncoderModel.from_pretrained(encoder_source, torch_dtype=torch.float16)
+            tok = T5Tokenizer.from_pretrained(encoder_source, do_lower_case=False, legacy=True)
         except TypeError:
+            tok = T5Tokenizer.from_pretrained(encoder_source, do_lower_case=False)
+
+        try:
             enc = T5EncoderModel.from_pretrained(encoder_source, dtype=torch.float16)
+        except TypeError:
+            enc = T5EncoderModel.from_pretrained(encoder_source, torch_dtype=torch.float16)
 
         if save_to_cache is not None:
             save_to_cache.mkdir(parents=True, exist_ok=True)
@@ -118,6 +141,12 @@ class TMbedBackend(TopologyBackend):
         self._decoder = Decoder()
         self._mps_initialized = True
         self._gpu_device_type = device_type
+        if self.progress:
+            print(
+                f"  ProtT5 + 5 TMbed CNNs ready on {device_type.upper()} "
+                f"({time.perf_counter() - t_init:.1f}s)",
+                flush=True,
+            )
 
     def _init_mps_if_needed(self) -> None:
         self._init_gpu_if_needed("mps")
@@ -199,6 +228,35 @@ class TMbedBackend(TopologyBackend):
                 batch, device, aa_map, pred_map, backend_label=backend_label
             )
 
+        total = len(proteins)
+        done = 0
+        t0 = time.perf_counter()
+        last_t = t0
+        last_done = 0
+        step_threshold = max(1, total // 10)
+
+        def _report_progress() -> None:
+            nonlocal last_t, last_done
+            if not self.progress or total == 0:
+                return
+            now = time.perf_counter()
+            if done == total or (done - last_done) >= step_threshold or (now - last_t) >= 10.0:
+                elapsed = now - t0
+                if done < total:
+                    eta = (elapsed / max(1, done)) * (total - done)
+                    print(
+                        f"  TMbed [{device_type}]: {done:,} / {total:,} "
+                        f"({100.0 * done / total:5.1f}%) | elapsed {elapsed:.0f}s | ETA ~{eta:.0f}s",
+                        flush=True,
+                    )
+                else:
+                    print(
+                        f"  TMbed [{device_type}]: {done:,} / {total:,} (100.0%) | elapsed {elapsed:.1f}s",
+                        flush=True,
+                    )
+                last_t = now
+                last_done = done
+
         results: dict[str, TopologyResult] = {}
         with torch.inference_mode():
             for batch_idx, (a, b) in enumerate(batches, start=1):
@@ -206,6 +264,10 @@ class TMbedBackend(TopologyBackend):
                 max_len = max((p.length for p in batch), default=0)
                 try:
                     results.update(_run_batch(batch))
+                    if max_len >= 1500 or (
+                        self.empty_cache_every > 0 and batch_idx % self.empty_cache_every == 0
+                    ):
+                        _sync_and_empty_cache(device_type)
                 except RuntimeError as exc:
                     if not self._is_mps_oom(exc):
                         raise
@@ -219,23 +281,31 @@ class TMbedBackend(TopologyBackend):
                                 if not self._is_mps_oom(sub_exc):
                                     raise
                                 _sync_and_empty_cache(device_type)
+                                if self.progress:
+                                    print(
+                                        f"  TMbed [{device_type}]: OOM on {protein.header} "
+                                        f"({protein.length} aa) -> CPU fallback",
+                                        flush=True,
+                                    )
                                 results.update(
                                     self._predict_cli(
                                         {protein.header: protein.sequence}, force_cpu=True
                                     )
                                 )
                     else:
+                        if self.progress:
+                            print(
+                                f"  TMbed [{device_type}]: OOM on {batch[0].header} "
+                                f"({batch[0].length} aa) -> CPU fallback",
+                                flush=True,
+                            )
                         results.update(
                             self._predict_cli(
                                 {batch[0].header: batch[0].sequence}, force_cpu=True
                             )
                         )
-                    continue
-
-                if max_len >= 1500 or (
-                    self.empty_cache_every > 0 and batch_idx % self.empty_cache_every == 0
-                ):
-                    _sync_and_empty_cache(device_type)
+                done += len(batch)
+                _report_progress()
 
             _sync_and_empty_cache(device_type)
 
@@ -252,6 +322,13 @@ class TMbedBackend(TopologyBackend):
     ) -> dict[str, TopologyResult]:
         if not sequences:
             return {}
+        _configure_tf_quiet_env()
+        if self.progress and not force_cpu:
+            mode_lbl = "gpu" if self.use_gpu else "cpu"
+            print(
+                f"  TMbed [cli/{mode_lbl}]: predicting {len(sequences):,} proteins...",
+                flush=True,
+            )
         with tempfile.TemporaryDirectory(prefix="prrscan_tmbed_") as tmpdir:
             tmp_path = Path(tmpdir)
             fasta_path = tmp_path / "input.fasta"

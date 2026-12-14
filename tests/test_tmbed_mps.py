@@ -151,6 +151,39 @@ def test_tmbed_mps_oom_splits_batch_and_falls_back_to_cpu(
     assert len(sync_calls) >= 2
 
 
+def test_tmbed_gpu_progress_logging(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_cuda = SimpleNamespace(
+        is_available=lambda: True,
+        synchronize=lambda: None,
+        empty_cache=lambda: None,
+    )
+    monkeypatch.setattr(tmbed_mod, "_mps_available", lambda: False)
+    monkeypatch.setattr(tmbed_mod, "_cuda_available", lambda: True)
+    monkeypatch.setattr(torch, "cuda", fake_cuda, raising=False)
+    orig_device = torch.device
+    monkeypatch.setattr(torch, "device", lambda name: orig_device("cpu") if name == "cuda" else orig_device(name))
+
+    backend = TMbedBackend(use_gpu=True, batch_size=10, progress=True)
+    backend._mps_initialized = True
+    backend._gpu_device_type = "cuda"
+    backend._tok = object()
+    backend._enc = object()
+    backend._decoder = object()
+
+    def fake_run_batch(batch, device, aa_map, pred_map, backend_label="tmbed_mps"):
+        return {
+            p.header: tmbed_mod.parse_3line_topology(p.header, "SSS..", backend=backend_label)
+            for p in batch
+        }
+
+    monkeypatch.setattr(backend, "_run_mps_batch", fake_run_batch)
+    backend.predict({"p1": "M" * 5, "p2": "A" * 5, "p3": "L" * 5})
+    out = capsys.readouterr().out
+    assert "TMbed [cuda]: 3 / 3 (100.0%)" in out
+
+
 def test_tmbed_cuda_in_process_and_oom_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -199,3 +232,36 @@ def test_tmbed_cuda_in_process_and_oom_fallback(
     assert cpu_calls == [["giant"]]
     assert len(empty_calls) >= 2
     assert len(sync_calls) >= 2
+
+
+def test_tmbed_gpu_progress_logging(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_cuda = SimpleNamespace(
+        is_available=lambda: True,
+        synchronize=lambda: None,
+        empty_cache=lambda: None,
+    )
+    monkeypatch.setattr(tmbed_mod, "_mps_available", lambda: False)
+    monkeypatch.setattr(tmbed_mod, "_cuda_available", lambda: True)
+    monkeypatch.setattr(torch, "cuda", fake_cuda, raising=False)
+    orig_device = torch.device
+    monkeypatch.setattr(torch, "device", lambda name: orig_device("cpu") if name == "cuda" else orig_device(name))
+
+    backend = TMbedBackend(use_gpu=True, batch_size=10, progress=True)
+    backend._mps_initialized = True
+    backend._gpu_device_type = "cuda"
+    backend._tok = object()
+    backend._enc = object()
+    backend._decoder = object()
+
+    def fake_run_batch(batch, device, aa_map, pred_map, backend_label="tmbed_mps"):
+        return {
+            p.header: tmbed_mod.parse_3line_topology(p.header, "SSS..", backend=backend_label)
+            for p in batch
+        }
+
+    monkeypatch.setattr(backend, "_run_mps_batch", fake_run_batch)
+    backend.predict({"p1": "M" * 5, "p2": "A" * 5, "p3": "L" * 5})
+    out = capsys.readouterr().out
+    assert "TMbed [cuda]: 3 / 3 (100.0%)" in out

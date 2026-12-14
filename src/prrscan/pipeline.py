@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Literal
 
@@ -33,6 +34,7 @@ def run_pipeline(
     cpus: int = 0,
     evalue: float = 1e-3,
     dom_evalue: float = 1e-3,
+    progress: bool = False,
 ) -> tuple[list[ProteinEvidence], list[ClassificationResult]]:
     """Run Layer 1 (HMM + Topology), Layer 2 (Integration), and Layer 3 (Classification).
 
@@ -45,6 +47,12 @@ def run_pipeline(
     and RLCKs (without ectodomain) whose receptor class, ectodomain, subfamily, and kinase motif
     are invariant to membrane topology.
     """
+    def _log(msg: str) -> None:
+        if progress:
+            print(msg, flush=True)
+
+    _log(f"[1/4] Pfam-A HMM scan ({len(sequences):,} proteins)...")
+    t0 = time.perf_counter()
     pfam_scanner = HmmScanner(
         pfam_hmm_path,
         source_db="pfam",
@@ -54,6 +62,8 @@ def run_pipeline(
         cpus=cpus,
     )
     pfam_hits = pfam_scanner.scan(sequences)
+    n_pfam_pos = sum(1 for hits in pfam_hits.values() if hits)
+    _log(f"  -> {n_pfam_pos:,} proteins with Pfam hits ({time.perf_counter() - t0:.1f}s)")
 
     # Stage 1b: Run iTAK kinase subfamily scan only on sequences with a Pfam Kinase hit
     itak_hits: dict[str, list[DomainHit]] = {sid: [] for sid in sequences}
@@ -63,11 +73,18 @@ def run_pipeline(
             for sid, seq in sequences.items()
             if any(h.category == "Kinase" for h in pfam_hits.get(sid, []))
         }
+        _log(f"[2/4] iTAK kinase subfamily scan ({len(kinase_candidates):,} kinase candidates)...")
         if kinase_candidates:
+            t1 = time.perf_counter()
             itak_scanner = HmmScanner(
                 itak_hmm_path, source_db="itak", evalue=evalue, dom_evalue=dom_evalue, cpus=cpus
             )
             itak_hits.update(itak_scanner.scan(kinase_candidates))
+            _log(f"  -> done ({time.perf_counter() - t1:.1f}s)")
+        else:
+            _log("  -> skipped (0 kinase candidates)")
+    else:
+        _log("[2/4] iTAK kinase subfamily scan skipped (no --itak-hmm provided)")
 
     merged_hits: dict[str, list[DomainHit]] = {}
     candidate_seqs: dict[str, str] = {}
@@ -141,13 +158,33 @@ def run_pipeline(
 
     topo_results: dict[str, TopologyResult] = {}
     if topology_backend is not None and candidate_seqs:
+        topo_name = (
+            topology_backend
+            if isinstance(topology_backend, str)
+            else getattr(topology_backend, "name", "custom")
+        )
+        skip_note = (
+            f", skipped {len(skipped_topology_ids):,} fast-topology"
+            if skipped_topology_ids
+            else ""
+        )
+        _log(f"[3/4] Topology prediction ({topo_name}, {len(candidate_seqs):,} candidates{skip_note})...")
+        t2 = time.perf_counter()
+        eff_kwargs = dict(topology_kwargs or {})
+        if topology_backend == "tmbed" and "progress" not in eff_kwargs:
+            eff_kwargs["progress"] = progress
         backend_obj = (
-            get_topology_backend(topology_backend, **(topology_kwargs or {}))
+            get_topology_backend(topology_backend, **eff_kwargs)
             if isinstance(topology_backend, str)
             else topology_backend
         )
         topo_results = backend_obj.predict(candidate_seqs)
+        _log(f"  -> topology done ({len(topo_results):,} proteins, {time.perf_counter() - t2:.1f}s)")
+    else:
+        _log("[3/4] Topology prediction skipped (0 candidates or backend=none)")
 
+    _log(f"[4/4] Layer 2/3 integration & classification ({len(sequences):,} proteins)...")
+    t3 = time.perf_counter()
     evidences: list[ProteinEvidence] = []
     for sid, seq in sequences.items():
         if sid in cached_evidences:
@@ -178,4 +215,5 @@ def run_pipeline(
                     res.rule_matched = "rlk_fast_topology_invariant"
                 elif res.receptor_class == "RLCK":
                     res.rule_matched = "rlck_fast_topology_invariant"
+    _log(f"  -> done ({time.perf_counter() - t3:.1f}s)")
     return evidences, classifications

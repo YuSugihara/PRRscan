@@ -270,6 +270,7 @@ def main(argv: list[str] | None = None) -> int:
             fast_topology=args.fast_topology,
             mode=args.mode,
             cpus=args.cpus,
+            progress=True,
         )
         tsv_results = (
             results
@@ -444,6 +445,7 @@ def main(argv: list[str] | None = None) -> int:
             include_rlck=args.include_rlck,
             include_rlck_landmarks=not args.no_rlck_landmarks,
             min_kinase_len=args.min_kinase_len,
+            progress=True,
         )
         phylo_run_info = args.out_dir / "prrscan_phylo_run_info.json"
         write_run_log(
